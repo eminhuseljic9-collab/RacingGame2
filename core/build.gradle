@@ -1,12 +1,278 @@
-plugins {
-    id 'java-library'
+
+package com.racinggame2;
+
+import com.badlogic.gdx.ApplicationAdapter;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.PerspectiveCamera;
+import com.badlogic.gdx.graphics.VertexAttributes;
+import com.badlogic.gdx.graphics.g3d.*;
+import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute;
+import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight;
+import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Vector3;
+import java.util.ArrayList;
+import java.util.List;
+
+public class RacingGame extends ApplicationAdapter {
+
+    private ModelBatch modelBatch;
+    private PerspectiveCamera camera;
+    private Environment environment;
+    private ModelBuilder builder;
+
+    private final List<Model> models = new ArrayList<>();
+    private final List<ModelInstance> world = new ArrayList<>();
+    private final List<ModelInstance> car = new ArrayList<>();
+
+    private SpriteBatch hudBatch;
+    private BitmapFont font;
+    private ShapeRenderer controls;
+
+    private float carX = 0;
+    private float carZ = 0;
+    private float speed = 0;
+    private float steering = 0;
+
+    private Model createBox(float w, float h, float d, Color color) {
+        Model model = builder.createBox(
+            w, h, d,
+            VertexAttributes.Usage.Position |
+            VertexAttributes.Usage.Normal,
+            new Material(ColorAttribute.createDiffuse(color))
+        );
+        models.add(model);
+        return model;
+    }
+
+    private ModelInstance instance(Model model, float x, float y, float z) {
+        ModelInstance result = new ModelInstance(model);
+        result.transform.setToTranslation(x, y, z);
+        return result;
+    }
+
+    @Override
+    public void create() {
+        modelBatch = new ModelBatch();
+        builder = new ModelBuilder();
+
+        camera = new PerspectiveCamera(
+            67,
+            Gdx.graphics.getWidth(),
+            Gdx.graphics.getHeight()
+        );
+
+        camera.near = 0.1f;
+        camera.far = 1500f;
+
+        environment = new Environment();
+        environment.set(new ColorAttribute(
+            ColorAttribute.AmbientLight,
+            0.8f, 0.8f, 0.8f, 1f
+        ));
+
+        environment.add(new DirectionalLight().set(
+            1f, 1f, 0.95f,
+            -0.5f, -1f, -0.3f
+        ));
+
+        hudBatch = new SpriteBatch();
+        font = new BitmapFont();
+        controls = new ShapeRenderer();
+
+        // Teren
+        Model ground = createBox(300, 0.2f, 12000,
+            new Color(0.16f, 0.42f, 0.16f, 1));
+        world.add(instance(ground, 0, -0.2f, -5800));
+
+        // Asfalt
+        Model road = createBox(15, 0.15f, 12000,
+            new Color(0.17f, 0.17f, 0.19f, 1));
+        world.add(instance(road, 0, 0, -5800));
+
+        // Rubne linije
+        Model edge = createBox(0.22f, 0.04f, 12000, Color.WHITE);
+        world.add(instance(edge, -7, 0.1f, -5800));
+        world.add(instance(edge, 7, 0.1f, -5800));
+
+        // Središnja isprekidana linija
+        Model line = createBox(0.18f, 0.04f, 8, Color.YELLOW);
+        for (int i = 0; i < 250; i++) {
+            world.add(instance(line, 0, 0.11f, -i * 22f));
+        }
+
+        // Drveće uz cestu
+        Model trunk = createBox(0.7f, 3f, 0.7f,
+            new Color(0.35f, 0.18f, 0.08f, 1));
+        Model leaves = createBox(2.5f, 3f, 2.5f,
+            new Color(0.05f, 0.35f, 0.08f, 1));
+
+        for (int i = 0; i < 200; i++) {
+            float z = -i * 30f;
+
+            for (int side : new int[]{-1, 1}) {
+                float x = side * (11 + (i % 3));
+
+                world.add(instance(trunk, x, 1.5f, z));
+                world.add(instance(leaves, x, 4f, z));
+            }
+        }
+
+        // Automobil
+        Model body = createBox(1.9f, 0.7f, 4.1f,
+            new Color(0.03f, 0.2f, 0.95f, 1));
+
+        Model cabin = createBox(1.45f, 0.65f, 1.9f,
+            new Color(0.1f, 0.55f, 0.9f, 1));
+
+        Model wheel = createBox(0.35f, 0.75f, 0.85f,
+            Color.BLACK);
+
+        car.add(instance(body, 0, 0.8f, 0));
+        car.add(instance(cabin, 0, 1.45f, -0.2f));
+
+        car.add(instance(wheel, -1.05f, 0.45f, -1.25f));
+        car.add(instance(wheel, 1.05f, 0.45f, -1.25f));
+        car.add(instance(wheel, -1.05f, 0.45f, 1.25f));
+        car.add(instance(wheel, 1.05f, 0.45f, 1.25f));
+    }
+
+    private void update(float delta) {
+        delta = Math.min(delta, 0.04f);
+
+        boolean left = Gdx.input.isKeyPressed(Input.Keys.LEFT);
+        boolean right = Gdx.input.isKeyPressed(Input.Keys.RIGHT);
+        boolean gas = Gdx.input.isKeyPressed(Input.Keys.UP);
+        boolean brake = Gdx.input.isKeyPressed(Input.Keys.DOWN);
+
+        float width = Gdx.graphics.getWidth();
+        float height = Gdx.graphics.getHeight();
+
+        if (Gdx.input.isTouched()) {
+            float x = Gdx.input.getX();
+            float y = Gdx.input.getY();
+
+            if (x < width * 0.45f) {
+                if (x < width * 0.225f) left = true;
+                else right = true;
+            } else {
+                if (y > height * 0.55f) gas = true;
+                else brake = true;
+            }
+        }
+
+        if (gas) speed += 24f * delta;
+        else speed -= 5f * delta;
+
+        if (brake) speed -= 45f * delta;
+
+        speed = MathUtils.clamp(speed, 0, 65);
+
+        steering = (right ? 1 : 0) - (left ? 1 : 0);
+
+        carX += steering * (speed / 40f) * 8f * delta;
+        carX = MathUtils.clamp(carX, -5.7f, 5.7f);
+
+        carZ -= speed * delta;
+
+        for (ModelInstance part : car) {
+            part.transform.setToTranslation(
+                part.transform.getTranslation(new Vector3()).x,
+                part.transform.getTranslation(new Vector3()).y,
+                carZ
+            );
+        }
+
+        car.get(0).transform.setToTranslation(carX, 0.8f, carZ);
+        car.get(1).transform.setToTranslation(carX, 1.45f, carZ - 0.2f);
+
+        car.get(2).transform.setToTranslation(carX - 1.05f, 0.45f, carZ - 1.25f);
+        car.get(3).transform.setToTranslation(carX + 1.05f, 0.45f, carZ - 1.25f);
+        car.get(4).transform.setToTranslation(carX - 1.05f, 0.45f, carZ + 1.25f);
+        car.get(5).transform.setToTranslation(carX + 1.05f, 0.45f, carZ + 1.25f);
+
+        camera.position.set(carX, 5.5f, carZ + 11f);
+        camera.lookAt(carX, 1f, carZ - 12f);
+        camera.up.set(Vector3.Y);
+        camera.update();
+    }
+
+    @Override
+    public void render() {
+        update(Gdx.graphics.getDeltaTime());
+
+        Gdx.gl.glClearColor(0.48f, 0.72f, 0.92f, 1);
+        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
+        Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
+
+        modelBatch.begin(camera);
+
+        for (ModelInstance object : world) {
+            modelBatch.render(object, environment);
+        }
+
+        for (ModelInstance part : car) {
+            modelBatch.render(part, environment);
+        }
+
+        modelBatch.end();
+
+        // Kontrole na ekranu
+        controls.setProjectionMatrix(
+            new com.badlogic.gdx.math.Matrix4().setToOrtho2D(
+                0, 0,
+                Gdx.graphics.getWidth(),
+                Gdx.graphics.getHeight()
+            )
+        );
+
+        controls.begin(ShapeRenderer.ShapeType.Filled);
+
+        float w = Gdx.graphics.getWidth();
+        float h = Gdx.graphics.getHeight();
+
+        controls.setColor(0.1f, 0.1f, 0.1f, 0.65f);
+        controls.rect(15, 20, w * 0.18f, 75);
+        controls.rect(w * 0.23f, 20, w * 0.18f, 75);
+        controls.rect(w * 0.75f, 20, w * 0.2f, 75);
+        controls.rect(w * 0.75f, 110, w * 0.2f, 75);
+
+        controls.end();
+
+        hudBatch.begin();
+
+        font.setColor(Color.WHITE);
+        font.getData().setScale(1.5f);
+
+        font.draw(hudBatch, "LEFT", 25, 70);
+        font.draw(hudBatch, "RIGHT", w * 0.25f, 70);
+        font.draw(hudBatch, "GAS", w * 0.82f, 70);
+        font.draw(hudBatch, "BRAKE", w * 0.8f, 160);
+
+        font.draw(hudBatch,
+            "SPEED: " + (int)(speed * 3.6f) + " km/h",
+            20, h - 25);
+
+        hudBatch.end();
+    }
+
+    @Override
+    public void dispose() {
+        modelBatch.dispose();
+        hudBatch.dispose();
+        font.dispose();
+        controls.dispose();
+
+        for (Model model : models) {
+            model.dispose();
+        }
+    }
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
-
-dependencies {
-    api 'com.badlogicgames.gdx:gdx:1.13.1'
 }
